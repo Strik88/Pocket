@@ -16,3 +16,29 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --extra dev --python 3.12
       - run: uv run pytest -q
+
+  # Merges Dependabot patch updates by itself once the tests are green.
+  dependabot-automerge:
+    needs: [test]
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Merge patch updates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          msg=$(gh api "repos/$REPO/commits/$SHA" --jq .commit.message)
+          if echo "$msg" | grep -q 'update-type: version-update:semver-patch' \
+             && ! echo "$msg" | grep -qE 'update-type: version-update:semver-(minor|major)'; then
+            gh pr merge "$PR" --repo "$REPO" --squash --delete-branch
+          else
+            echo "Not a patch-only update; leaving PR #$PR for review."
+          fi
